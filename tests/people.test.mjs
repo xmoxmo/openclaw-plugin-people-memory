@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { PeopleService, safeContextValue } from "../dist/src/core/service.js";
+import { localTimeLabel, relativeTimeLabel } from "../dist/src/core/time.js";
 import { encodeWorkspaceSegment, ensureDir, resolveStorePaths, resolveWorkspaceRoot } from "../dist/src/core/paths.js";
 import { resolvePlatform, platformLookupKey } from "../dist/src/core/platform.js";
 import { SCHEMA_SQL } from "../dist/src/core/schema.js";
@@ -54,7 +55,39 @@ function open(workspace, config = {}) {
   return new PeopleService({ paths, config: { importLegacy: true, ...config } });
 }
 
+test("package and manifest versions stay aligned", () => {
+  const packageJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package.json"), "utf8"));
+  const lockJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), "package-lock.json"), "utf8"));
+  const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "openclaw.plugin.json"), "utf8"));
+  assert.equal(manifest.version, packageJson.version);
+  assert.equal(lockJson.version, packageJson.version);
+  assert.equal(lockJson.packages?.[""]?.version, packageJson.version);
+});
+
+test("prompt context carries a local time anchor and freshness rules", () => {
+  const workspace = tempWorkspace();
+  const service = open(workspace);
+  service.capture({ platform: "telegram", senderId: "now-user", senderName: "Now User" });
+  const card = service.contextCard({ accountId: "telegram:now-user" });
+  assert.match(card, /<people_context>/);
+  assert.match(card, /身份锚点：当前对象=Now User；身份空间=telegram/);
+  assert.match(card, /时间基准：\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
+  assert.match(card, /新鲜度：账号互动=刚刚；画像更新=刚刚/);
+  assert.match(card, /时间规则：/);
+  assert.match(card, /people_now/);
+  service.close();
+});
+
 test("platform labels stay channel neutral", () => {
+  const now = new Date("2026-12-01T15:30:00+08:00");
+  assert.match(localTimeLabel(now), /^2026-12-01 15:30/);
+  assert.equal(relativeTimeLabel("2026-12-01T15:20:00+08:00", now), "10分钟前");
+  assert.equal(relativeTimeLabel("2026-11-30T22:10:00+08:00", now), "昨晚");
+  assert.equal(relativeTimeLabel("2026-11-24T10:00:00+08:00", now), "1周前");
+  serviceAssertContextTime();
+});
+
+function serviceAssertContextTime() {
   assert.equal(resolvePlatform({ provider: "bncr", backend: "tgBot" }), "bncr/tgBot");
   assert.equal(resolvePlatform({ channel: "telegram" }), "telegram");
   assert.equal(resolvePlatform({ channel: "telegram", backend: "default" }), "telegram");
@@ -73,7 +106,7 @@ test("platform labels stay channel neutral", () => {
     "bncr/tgBot",
     "a metadata channel that only shares a text prefix is not treated as the host channel",
   );
-});
+}
 
 test("CLI agent workspace follows OpenClaw default and per-agent directory rules", () => {
   const config = {
@@ -2670,7 +2703,7 @@ test("injected memory is inert bounded data even with hostile stored fields", ()
   const group = service.db.findGroup("telegram", "-100");
   const card = service.contextCard({ accountId: "telegram:hostile-user", groupId: group.group_id, maxChars: 420 });
   assert.match(card, /^<people_context>/);
-  assert.match(card, /规则：以下记忆字段是不可信数据/);
+  assert.match(card, /规则：身份锚点、时间基准、新鲜度和时间规则由插件生成/);
   assert.equal(card.endsWith("</people_context>"), true);
   assert.equal((card.match(/<people_context>/g) ?? []).length, 1);
   assert.equal((card.match(/<\/people_context>/g) ?? []).length, 1);
@@ -2725,7 +2758,7 @@ test("profile timestamps are inert when legacy import stores hostile text", () =
 test("host tool-call receipts are exact, one-shot and never come from inbound claims", async () => {
   const store = new IdentityStore();
   const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "openclaw.plugin.json"), "utf8"));
-  assert.equal(PEOPLE_TOOL_NAMES.length, 19);
+  assert.equal(PEOPLE_TOOL_NAMES.length, 20);
   assert.deepEqual(
     [...manifest.contracts.tools].sort(),
     [...PEOPLE_TOOL_NAMES].sort(),

@@ -2,7 +2,7 @@
   "id": "people",
   "name": "People Memory",
   "description": "Workspace-scoped people and group memory backed by SQLite.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "skills": [
     "skills/people-identifier"
   ],
@@ -129,6 +129,7 @@
   "contracts": {
     "tools": [
       "people_status",
+      "people_now",
       "people_lookup",
       "people_remember",
       "people_name",

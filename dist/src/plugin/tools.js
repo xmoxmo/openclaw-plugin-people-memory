@@ -1,4 +1,4 @@
-import { nowIso } from "../core/time.js";
+import { localTimeLabel, nowIso, relativeTimeLabel } from "../core/time.js";
 import { safeContextValue } from "../core/service.js";
 import { SCHEMA_VERSION } from "../core/schema.js";
 import { authorizeWorkspace, canManage, groupMatchesCurrent, WRITE_TOOL_NAMES, writeToolsEnabled, } from "./authz.js";
@@ -283,6 +283,28 @@ export function registerTools(api, runtime) {
         authorizeWorkspace(stringArg(args, "workspace"), ctx.workspaceDir);
         const service = toolService(runtime, ctx);
         return textResult(canManage(ctx) ? formatDetailedStatus(service) : formatStatus(service));
+    });
+    register("people_now", "显式校准当前本地时间、当前识人身份和时间感知规则。适合在提到昨天、今天、刚才、最近、是否过时前主动调用。", { type: "object", additionalProperties: false, properties: {} }, (args, ctx) => {
+        authorizeWorkspace(stringArg(args, "workspace"), ctx.workspaceDir);
+        const service = toolService(runtime, ctx);
+        const identity = currentIdentity(ctx, runtime, service);
+        const account = identity && identity.source !== "deferred" && identity.senderId
+            ? service.db.getAccountByPlatformSender(identity.platform, identity.senderId)
+            : null;
+        const now = new Date();
+        const lines = [
+            `当前本地时间：${localTimeLabel(now)}`,
+            `时间来源：宿主进程本地时区`,
+            identity && identity.source !== "deferred"
+                ? `当前身份空间：${safeContextValue(identity.platform, 80)}`
+                : "当前身份空间：未确定",
+            account
+                ? `当前对象：${safeContextValue(account.display_name || account.sender_id, 80)}`
+                : "当前对象：未确定",
+            account ? `上次互动：${relativeTimeLabel(account.last_interaction, now) || "未知"}` : "上次互动：未知",
+            "时间规则：涉及昨天、今天、刚才、最近、上次或是否过时，以这里的本地时间为基准；昨天没有后续聊天时不要延续昨天的话题语气，应自然问候并重新接上话。",
+        ];
+        return textResult(lines.join("\n"));
     });
     register("people_lookup", "查询当前对话对象、指定账号、指定人物或群的画像与记忆。默认查自己；查他人仅限 owner；群记忆默认只能查当前群。", {
         type: "object",

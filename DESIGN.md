@@ -47,6 +47,8 @@ flowchart LR
 
 agent 在各平台以平台账号出现（例如 orion 同时有 bncr/GewePlus 行和 bncr/GolemPlus 行），这是天然的账号级接入记录。账号的 `bot_hint` 取 `unknown | human | bot | mixed`，`bot_hint_source` 取 `history | group_evidence | manual`；它只表示根据历史行为推测的可能性，可能误判。`mixed` 表示同一账号可能由人和 bot 共用，不能据此拒绝画像、绑定、同族归并或账号归并。
 
+`<people_context>` 的固定头部由插件生成，包括身份锚点、宿主本地时间基准、账号互动与画像更新新鲜度、时间判断规则。时间用于避免把昨天的上下文当作今天仍在继续；涉及相对时间时以固定头部的本地时间为基准，需要精确校准时调用只读工具 `people_now`。固定头部是可信上下文；画像、备注、特征、群标题和群事件仍是不可信数据。
+
 `bot_hint` 不是身份、owner 授权或回复硬门禁。自动维护只把群 botNames、成员 bot/likely_bot 分类等证据填入 `unknown`，不得覆盖人工 `human`、`bot` 或 `mixed`；owner 可用 `people_bot_hint` 修正。旧 `current_role` 继续留给 owner 等兼容角色，不再承载 bot 判断。已知 hint 时，`<people_context>` 只增加一条标量数据行，画像卡和详情显示“仅供参考”；`unknown` 不增加上下文行。
 
 ## 命名规则

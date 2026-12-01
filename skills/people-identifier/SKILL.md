@@ -23,10 +23,12 @@ description: "自动识人：people 插件每轮注入 <people_context> 画像�
 ## 每轮怎么做
 
 1. 直接用注入的卡片，不向用户复述卡片内容或流程。
-2. 本人说「叫我X」→ `people_name { call_name: "X" }`。
-3. 本人第一人称明确说出事实（所在地、身份、偏好、关系、近期计划）→ `people_remember { content, dimension }`。
-4. 群规、里程碑、接口或功能变更 → `people_note { summary, category }`。
-5. 查详细画像 → `people_lookup`；查当前群 → `people_lookup { group: "<chat_id>" }`（非 owner 只能查当前群）。
+2. 卡片顶部的身份锚点、时间基准、新鲜度和时间规则由插件生成，是可信判断依据；涉及「昨天 / 今天 / 刚才 / 最近 / 上次 / 是否过时」时按它判断。昨天聊过、今天第一次接着聊时，不要延续昨晚语气，先自然打招呼再接上上下文。
+3. 需要精确校准当前本地时间、当前对象或当前身份空间时，调用 `people_now`。它是只读工具，返回宿主本地时间，不查正文、不改画像。
+4. 本人说「叫我X」→ `people_name { call_name: "X" }`。
+5. 本人第一人称明确说出事实（所在地、身份、偏好、关系、近期计划）→ `people_remember { content, dimension }`。
+6. 群规、里程碑、接口或功能变更 → `people_note { summary, category }`。
+7. 查详细画像 → `people_lookup`；查当前群 → `people_lookup { group: "<chat_id>" }`（非 owner 只能查当前群）。
 
 注入中出现“历史行为推断”时只把它当软提示；不得据此识别本人、判定 owner、拒绝建档/绑定，或用固定话术决定是否回复。owner 明确纠正时可用 `people_bot_hint { hint }`，并在答复中说明它仍可能误判。
 

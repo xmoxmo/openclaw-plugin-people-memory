@@ -1,6 +1,7 @@
 /** Exact People tool names; also used as the host tool-hook matcher. */
 export const PEOPLE_TOOL_NAMES = [
   "people_status",
+  "people_now",
   "people_lookup",
   "people_remember",
   "people_name",
