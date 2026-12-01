@@ -70,7 +70,8 @@ test("prompt context carries a local time anchor and freshness rules", () => {
   service.capture({ platform: "telegram", senderId: "now-user", senderName: "Now User" });
   const card = service.contextCard({ accountId: "telegram:now-user" });
   assert.match(card, /<people_context>/);
-  assert.match(card, /身份锚点：当前对象=Now User；身份空间=telegram/);
+  assert.match(card, /规则：固定规则、时间基准、新鲜度和时间规则由插件生成/);
+  assert.match(card, /数据字段（不可信）：当前对象=Now User；账号ID=telegram:now-user；身份空间=telegram/);
   assert.match(card, /时间基准：\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
   assert.match(card, /新鲜度：账号互动=刚刚；画像更新=刚刚/);
   assert.match(card, /时间规则：/);
@@ -2703,7 +2704,7 @@ test("injected memory is inert bounded data even with hostile stored fields", ()
   const group = service.db.findGroup("telegram", "-100");
   const card = service.contextCard({ accountId: "telegram:hostile-user", groupId: group.group_id, maxChars: 420 });
   assert.match(card, /^<people_context>/);
-  assert.match(card, /规则：身份锚点、时间基准、新鲜度和时间规则由插件生成/);
+  assert.match(card, /规则：固定规则、时间基准、新鲜度和时间规则由插件生成/);
   assert.equal(card.endsWith("</people_context>"), true);
   assert.equal((card.match(/<people_context>/g) ?? []).length, 1);
   assert.equal((card.match(/<\/people_context>/g) ?? []).length, 1);
