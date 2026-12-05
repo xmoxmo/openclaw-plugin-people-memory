@@ -25,7 +25,7 @@ flowchart LR
 - 身份空间是完整的一段：普通频道为宿主归一后的频道名整体，如 `telegram`；账号键 `telegram:<sender>`，群键 `telegram:<chat_id>`。
 - BNCR 的一条频道接入里带多个后端（GewePlus、GolemPlus、qq、qqBot、tgBot、larkalk、wxBot）。频道 + 后端整体构成身份空间，如 `bncr/tgBot`；账号键 `bncr/tgBot:<sender>`，群键按既有编码为 `bncr:tgBot:<chat_id>`。裸 `bncr:<sender>` 缺后端，是非法态，插件不新建裸行，存量裸行由后台维护清理。
 - 宿主 accountId、agentAccountId、Primary 是路由账号，不是频道身份空间，也不是 sender ID，全部退出身份解析。不同身份空间里恰好相同的 sender ID 不是同一账号；只有显式人物绑定才把它们关联起来。
-- 数据库 accounts.platform 与 groups.platform 列继续保存身份空间，属于既有存储字段；数据库 accounts.account_id 是身份空间 + sender ID 的插件主键，与宿主 accountId 无关。agent 在各平台的账号也是账号级身份，可作为人物绑定的锚点。
+- 数据库 accounts.platform 与 groups.platform 列继续保存身份空间，属于既有存储字段；数据库 accounts.account_id 是身份空间 + sender ID 的插件主键，与宿主 accountId 无关。agent 在各平台的账号也是账号级身份，可作为人物绑定的锚点。人是本体，账号是这个人在某频道/平台的社交账号；一个人可以拥有多个账号。账号绑定人物后，描述、印象与特征归入人物画像，账号行只保留身份坐标、昵称、最后互动和 bot_hint。
 - 同族只有配置声明的配对：默认 `senderFamilies=["bncr/GewePlus","bncr/GolemPlus"]`。它们是同一微信平台的两条接入，senderid 空间一致（同一 wxid 在两条接入里相同）。其它后端（qq、tgBot 等）即使同类，senderid 空间不同，无法同族归位。系统没有别名（alias）概念：GewePlus 与 GolemPlus 两条接入分开记录，不做账号互并。
 
 ## 两个维度与同族自动归并

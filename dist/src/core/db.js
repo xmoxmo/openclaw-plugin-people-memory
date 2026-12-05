@@ -555,6 +555,12 @@ export class PeopleDatabase {
             bound_at: String(row.bound_at),
         }));
     }
+    countPersonAccounts(personId) {
+        const row = this.db
+            .prepare("SELECT COUNT(*) AS c FROM person_accounts WHERE person_id=?")
+            .get(personId);
+        return number(row?.c);
+    }
     setConfirmedName(accountId, name) {
         const at = nowIso();
         this.db

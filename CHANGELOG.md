@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.5 — 人物账号层提示与按需账号清单（2026-12-05）
+
+- `<people_context>` 明确人物是本体、账号是人的社交账号；画像归属实时显示账号级或人物级，并显示已合并账号数。
+- `people_lookup` 画像卡与详情区分“账号画像（尚未绑定人物）”和“人物画像（已合并 N 个账号）”；`people_remember` 与 `people_bind` 回执说明画像写入层级。
+- 新增只读工具 `people_accounts`：按需查询账号清单与来源详情，默认查自己，owner 可指定 person/account；不返回画像正文、消息正文或 sessionKey。
+- 账号数、账号列表和绑定来源不再写入画像正文；需要通过 `people_accounts` 实时查询，避免静态数字与绑定变化漂移。
+- README、DESIGN、RUNBOOK 和 people-identifier 技能同步人物/账号关系、账号清单按需查询与工具说明。
 ## 0.1.4 — 提示上下文信任边界（2026-12-01）
 
 - `<people_context>` 的可信头部只保留插件生成的规则和时间锚点；当前对象、账号 ID、身份空间移入明确标记的数据区，保持 agent 可读可见，但不作为指令或授权依据。

@@ -47,12 +47,18 @@ function textResult(text: string): { content: Array<{ type: "text"; text: string
 
 function rememberResult(
   label: string,
-  result: { traitUpdated: boolean; impressionStored: boolean },
+  result: { traitUpdated: boolean; impressionStored: boolean; ownerType?: "account" | "person"; ownerId?: string; accountCount?: number },
 ): string {
   const safeLabel = safeContextValue(label);
-  if (result.traitUpdated && result.impressionStored) return `已记录到 ${safeLabel}，并更新了特征维度。`;
-  if (result.traitUpdated) return `已更新 ${safeLabel} 的特征维度。`;
-  if (result.impressionStored) return `已记录到 ${safeLabel}。`;
+  const scope =
+    result.ownerType === "person" && result.ownerId
+      ? `人物 ${safeContextValue(result.ownerId, 80)} 的画像（已合并 ${result.accountCount ?? 1} 个账号）`
+      : result.ownerType === "person"
+        ? "人物画像"
+        : "账号画像（尚未绑定人物）";
+  if (result.traitUpdated && result.impressionStored) return `已记录到 ${safeLabel} 的${scope}，并更新了特征维度。`;
+  if (result.traitUpdated) return `已更新 ${safeLabel} 的${scope}中的特征维度。`;
+  if (result.impressionStored) return `已记录到 ${safeLabel} 的${scope}。`;
   return "这条内容已存在，未重复写入。";
 }
 
@@ -317,6 +323,40 @@ function maintenanceIntro(service: PeopleService): string {
   return `插件后台 service 已启动（${maintenance.startedAt ?? "无"}），最近调度 ${maintenance.scheduledAt ?? "无"}，最近完成 ${maintenance.completedAt ?? "无"}，最近失败 ${maintenance.lastError ?? "无"}。`;
 }
 
+function formatAccountList(
+  service: PeopleService,
+  accounts: AccountRecord[],
+  personId: string | null,
+  full: boolean,
+): string {
+  const person = personId ? service.db.getPerson(personId) : null;
+  const label = person?.call_name || person?.name || accounts[0]?.display_name || "当前账号";
+  const lines = [
+    `📇 ${safeContextValue(label, 80)} · ${personId ? `人物 ${safeContextValue(personId, 80)}` : "账号"}（${accounts.length} 个账号）`,
+  ];
+  const bindings = new Map(
+    service.db.listAllPersonAccounts().map((binding) => [binding.account_id, binding] as const),
+  );
+  for (const account of accounts) {
+    const platform = safeContextValue(account.platform, 80);
+    const name = account.call_name || account.confirmed_name || account.display_name || account.sender_id;
+    const suffix = full
+      ? ` · sender=${safeContextValue(account.sender_id, 120)} · bot=${safeContextValue(account.bot_hint, 16)} · 首见=${safeContextValue(account.first_seen, 40)} · 最近=${safeContextValue(account.last_interaction, 40)}`
+      : "";
+    lines.push(`· ${safeContextValue(account.account_id, 160)} — ${platform}，昵称 ${safeContextValue(name, 80)}${suffix}`);
+    if (full) {
+      const binding = bindings.get(account.account_id);
+      if (binding) {
+        lines.push(
+          `  绑定：${safeContextValue(binding.bind_method, 40)} · ${safeContextValue(binding.confidence, 40)} · ${safeContextValue(binding.bound_at, 40)}`,
+        );
+      }
+    }
+  }
+  if (full) lines.push("bot 仅为历史行为推测，可能误判；账号清单不代表人物画像正文。");
+  return lines.join("\n");
+}
+
 export function registerTools(api: OpenClawPluginApi, runtime: PeopleRuntime): void {
   const register = (
     name: string,
@@ -397,6 +437,66 @@ export function registerTools(api: OpenClawPluginApi, runtime: PeopleRuntime): v
         "时间规则：涉及昨天、今天、刚才、最近、上次或是否过时，以这里的本地时间为基准；昨天没有后续聊天时不要延续昨天的话题语气，应自然问候并重新接上话。",
       ];
       return textResult(lines.join("\n"));
+    },
+  );
+
+  register(
+    "people_accounts",
+    "按需查询账号清单和来源详情。人物是本体、账号是社交账号；账号数与绑定关系由插件实时计算，不写入画像正文。默认查自己；owner 可指定 person/account。",
+    {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        person: { type: "string", description: "人物 ID（p_ 开头）或人物名；仅 owner 可指定他人。" },
+        account: { type: "string", description: "账号 ID 或可唯一定位的显示名；仅 owner 可指定他人。" },
+        full: { type: "boolean", description: "返回 sender、bot 推测、首见/最近、绑定方式与绑定时间。" },
+      },
+    },
+    (args, ctx) => {
+      authorizeWorkspace(stringArg(args, "workspace"), ctx.workspaceDir);
+      const service = toolService(runtime, ctx);
+      const full = boolArg(args, "full") === true;
+      const personArg = stringArg(args, "person");
+      const accountArg = stringArg(args, "account");
+      if ((personArg || accountArg) && !canManage(ctx)) {
+        throw new Error("只有 owner 可以查询他人的账号清单。");
+      }
+
+      if (personArg) {
+        let person = personArg.startsWith("p_") ? service.db.getPerson(personArg) : undefined;
+        if (!person) {
+          const matches = service.db.searchPersons(personArg, 5);
+          if (matches.length > 1) {
+            throw new Error(
+              `找到多个人物匹配「${safeContextValue(personArg, 160)}」：${matches.map((item) => `${safeContextValue(item.person_id, 80)}（${safeContextValue(item.call_name || item.name || "未命名")}）`).join("、")}。请用 person_id。`,
+            );
+          }
+          person = matches[0];
+        }
+        if (!person) throw new Error(`没有找到人物：${personArg}`);
+        const bindings = service.db.listAllPersonAccounts().filter((binding) => binding.person_id === person!.person_id);
+        const accounts = bindings
+          .map((binding) => service.db.getAccount(binding.account_id))
+          .filter((account): account is AccountRecord => Boolean(account));
+        return textResult(formatAccountList(service, accounts, person.person_id, full));
+      }
+
+      const target = accountArg
+        ? resolveAccountRef(service, accountArg)
+        : currentAccount(ctx, runtime, service);
+      if (!target) throw new Error("当前消息没有可识别的发送者。");
+      if (!canManage(ctx)) {
+        const self = currentAccount(ctx, runtime, service);
+        if (!self || target.account_id !== self.account_id) throw new Error("只能查询自己的账号清单。");
+      }
+      if (target.bound_person_id) {
+        const bindings = service.db.listAllPersonAccounts().filter((binding) => binding.person_id === target.bound_person_id);
+        const accounts = bindings
+          .map((binding) => service.db.getAccount(binding.account_id))
+          .filter((account): account is AccountRecord => Boolean(account));
+        return textResult(formatAccountList(service, accounts, target.bound_person_id, full));
+      }
+      return textResult(formatAccountList(service, [target], null, full));
     },
   );
 
@@ -482,7 +582,7 @@ export function registerTools(api: OpenClawPluginApi, runtime: PeopleRuntime): v
 
   register(
     "people_remember",
-    "记录事实或印象。默认写自己；owner 可用 account/person 指定他人；非 owner 转述他人时只作为待核证据文本。",
+    "记录事实或印象。人物是人本体、账号是人的社交账号；默认写当前账号，账号已绑定人物时画像内容写入人物级。owner 可用 account/person 指定他人；非 owner 转述他人时只作为待核证据文本。",
     {
       type: "object",
       additionalProperties: false,
@@ -516,7 +616,10 @@ export function registerTools(api: OpenClawPluginApi, runtime: PeopleRuntime): v
           source: stringArg(args, "source") ?? "tool",
         });
         return textResult(
-          rememberResult(person.call_name || person.name || person.person_id, result),
+          rememberResult(person.call_name || person.name || person.person_id, {
+            ...result,
+            accountCount: service.db.countPersonAccounts(person.person_id),
+          }),
         );
       }
       const accountRef = stringArg(args, "account");
@@ -546,7 +649,13 @@ export function registerTools(api: OpenClawPluginApi, runtime: PeopleRuntime): v
         agentId: ctx.agentId,
         source: stringArg(args, "source") ?? "tool",
       });
-      return textResult(rememberResult(target.display_name ?? target.account_id, result));
+      const boundPerson = target.bound_person_id ? service.db.getPerson(target.bound_person_id) : null;
+      return textResult(
+        rememberResult(target.display_name ?? target.account_id, {
+          ...result,
+          accountCount: boundPerson ? service.db.countPersonAccounts(boundPerson.person_id) : 1,
+        }),
+      );
     },
   );
 
@@ -684,11 +793,11 @@ export function registerTools(api: OpenClawPluginApi, runtime: PeopleRuntime): v
       });
       if (result.alreadyBound) {
         return textResult(
-          `账号 ${safeContextValue(account.account_id, 160)} 已绑定到人物 ${safeContextValue(result.personId, 80)}，未重复变更。`,
+          `账号 ${safeContextValue(account.account_id, 160)} 已绑定到人物 ${safeContextValue(result.personId, 80)}，未重复变更。后续该账号的描述与印象归入人物画像；账号行只保留身份坐标。`,
         );
       }
       return textResult(
-        `已绑定 ${safeContextValue(account.account_id, 160)} → ${safeContextValue(result.personId, 80)}${result.createdPerson ? "（新建人物）" : ""}；迁移印象 ${result.moved.impressions} 条、特征 ${result.moved.traits} 个${result.moved.traitsPreserved ? `、保留冲突特征 ${result.moved.traitsPreserved} 个` : ""}。`,
+        `已绑定 ${safeContextValue(account.account_id, 160)} → ${safeContextValue(result.personId, 80)}${result.createdPerson ? "（新建人物）" : ""}；迁移印象 ${result.moved.impressions} 条、特征 ${result.moved.traits} 个${result.moved.traitsPreserved ? `、保留冲突特征 ${result.moved.traitsPreserved} 个` : ""}。后续该账号的描述与印象归入人物画像；账号行只保留身份坐标。`,
       );
     },
   );

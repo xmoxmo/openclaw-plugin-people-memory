@@ -2,6 +2,7 @@
 export const PEOPLE_TOOL_NAMES = [
     "people_status",
     "people_now",
+    "people_accounts",
     "people_lookup",
     "people_remember",
     "people_name",

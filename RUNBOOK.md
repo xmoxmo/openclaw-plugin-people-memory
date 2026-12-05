@@ -46,6 +46,7 @@ flowchart TD
 
 - “看看我的画像” → `people_lookup`
 - “记住我在青岛” → `people_remember`
+- “我有哪些账号 / 这些号从哪来” → `people_accounts`（只读按需查询，不写入画像正文）
 - “以后叫我阿龙” → `people_name`
 - “把这个群周五复盘记下来” → `people_note`
 
@@ -82,7 +83,7 @@ openclaw plugins inspect people --runtime --json |
   jq '.plugin | {activated, services, hookCount, toolCount:(.toolNames|length)}'
 ```
 
-期望 `activated=true`、`services` 含 `people-maintenance`、19 个工具和 6 个 hook。
+期望 `activated=true`、`services` 含 `people-maintenance`、21 个工具和 6 个 hook。
 
 ### 2. 看 service 与维护摘要
 

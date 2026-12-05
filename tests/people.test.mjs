@@ -71,6 +71,9 @@ test("prompt context carries a local time anchor and freshness rules", () => {
   const card = service.contextCard({ accountId: "telegram:now-user" });
   assert.match(card, /<people_context>/);
   assert.match(card, /规则：固定规则、时间基准、新鲜度和时间规则由插件生成/);
+  assert.match(card, /关系规则：人物是人本体，账号是这个人在某频道\/平台的社交账号/);
+  assert.match(card, /people_accounts 按需查询/);
+  assert.match(card, /画像归属：账号；尚未绑定人物/);
   assert.match(card, /数据字段（不可信）：当前对象=Now User；账号ID=telegram:now-user；身份空间=telegram/);
   assert.match(card, /时间基准：\d{4}-\d{2}-\d{2} \d{2}:\d{2}/);
   assert.match(card, /新鲜度：账号互动=刚刚；画像更新=刚刚/);
@@ -2736,6 +2739,26 @@ test("known bot hint is one scalar prompt line and unknown stays absent", () => 
   service.close();
 });
 
+test("profile cards explain person ownership and merged account count", () => {
+  const workspace = tempWorkspace();
+  const service = open(workspace);
+  service.capture({ platform: "telegram", senderId: "owner-user", senderName: "Owner User" });
+  const card = service.formatProfileCard(service.snapshot("telegram:owner-user"));
+  assert.match(card, /账号画像（尚未绑定人物）/);
+
+  const bound = service.bind({ accountId: "telegram:owner-user", name: "Owner User" });
+  service.capture({ platform: "discord", senderId: "owner-other", senderName: "Owner User" });
+  service.bind({ accountId: "discord:owner-other", personId: bound.personId });
+  const boundCard = service.formatProfileCard(service.snapshot("telegram:owner-user"));
+  assert.match(boundCard, /人物画像（已合并 2 个账号）/);
+  const detail = service.formatProfileDetail(service.snapshot("telegram:owner-user"));
+  assert.match(detail, /人物画像（已合并 2 个账号）/);
+  const context = service.contextCard({ accountId: "telegram:owner-user" });
+  assert.match(context, /画像归属：人物=p_/);
+  assert.match(context, /已合并账号数=2/);
+  service.close();
+});
+
 test("profile timestamps are inert when legacy import stores hostile text", () => {
   const workspace = tempWorkspace();
   const service = open(workspace);
@@ -2759,7 +2782,7 @@ test("profile timestamps are inert when legacy import stores hostile text", () =
 test("host tool-call receipts are exact, one-shot and never come from inbound claims", async () => {
   const store = new IdentityStore();
   const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "openclaw.plugin.json"), "utf8"));
-  assert.equal(PEOPLE_TOOL_NAMES.length, 20);
+  assert.equal(PEOPLE_TOOL_NAMES.length, 21);
   assert.deepEqual(
     [...manifest.contracts.tools].sort(),
     [...PEOPLE_TOOL_NAMES].sort(),
@@ -3492,6 +3515,62 @@ test("status is de-identified and diagnostics stay owner-only", async () => {
 
   const other = tempWorkspace();
   await assert.rejects(() => tool("people_status", { workspace: other }, true), /只使用当前会话 agent 的工作区/);
+});
+
+test("people_accounts lists structured account sources without profile text", async () => {
+  const entry = (await import("../dist/index.js")).default;
+  const workspace = tempWorkspace();
+  const factories = {};
+  let toolCtx = { workspaceDir: workspace };
+  const api = {
+    pluginConfig: { dataDir: "{workspace}/people", importLegacy: false },
+    config: { agents: { defaults: { workspace }, entries: {} } },
+    runtime: {},
+    logger: { info: () => {}, warn: () => {}, debug: () => {} },
+    on: (name, handler) => { if (name === "before_tool_call") beforeToolCall = handler; },
+    registerTool: (factory) => { const built = factory(toolCtx); factories[built.name] = factory; },
+    registerService: () => {},
+    registerCli: () => {},
+    id: "people", name: "People", source: "test", registrationMode: "runtime",
+  };
+  tools = new Proxy({}, { get: (_, name) => factories[name](toolCtx) });
+  entry.register(api);
+
+  const service = open(workspace);
+  const first = service.capture({ platform: "telegram", senderId: "accounts-self", senderName: "账号本人" });
+  service.capture({ platform: "discord", senderId: "accounts-other", senderName: "另一个人" });
+  service.remember({ accountId: first.accountId, content: "账号正文机密标记" });
+  const bound = service.bind({ accountId: first.accountId, name: "同一个人" });
+  service.capture({ platform: "bncr/qqBot", senderId: "accounts-second", senderName: "同一人的 QQ Bot" });
+  service.bind({ accountId: "bncr/qqBot:accounts-second", personId: bound.personId });
+  service.close();
+
+  toolCtx = {
+    workspaceDir: workspace,
+    agentId: "main",
+    requesterSenderId: "accounts-self",
+    messageChannel: "telegram",
+    sessionKey: "agent:main:telegram:direct:accounts-self",
+  };
+  const own = await tool("people_accounts", {}, false);
+  assert.match(own.content[0].text, /2 个账号/);
+  assert.match(own.content[0].text, /telegram:accounts-self/);
+  assert.match(own.content[0].text, /bncr\/qqBot:accounts-second/);
+  assert.doesNotMatch(own.content[0].text, /账号正文机密标记|住在|特征|印象/);
+
+  await assert.rejects(
+    () => tool("people_accounts", { person: bound.personId }, false),
+    /只有 owner 可以查询他人的账号清单/,
+  );
+  const detailed = await tool("people_accounts", { person: bound.personId, full: true }, true);
+  assert.match(detailed.content[0].text, /绑定：manual/);
+  assert.match(detailed.content[0].text, /sender=accounts-second/);
+  assert.doesNotMatch(detailed.content[0].text, /账号正文机密标记/);
+
+  await assert.rejects(
+    () => tool("people_accounts", { account: "telegram:accounts-other" }, false),
+    /只有 owner 可以查询他人的账号清单/,
+  );
 });
 
 test("retired cron cleanup removes only plugin-owned cycle jobs", async () => {

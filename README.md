@@ -81,7 +81,7 @@ openclaw plugins install --link <plugin-dir> --force --no-enable
           "sandbox": {
             "tools": {
               "alsoAllow": [
-                "people_status", "people_lookup", "people_remember", "people_name", "people_note",
+                "people_status", "people_accounts", "people_lookup", "people_remember", "people_name", "people_note",
                 "people_bot_hint", "people_bind", "people_forget", "people_validate", "people_scan_mark", "people_bootstrap",
                 "people_backup", "people_health", "people_cycle", "people_search", "people_dimension",
                 "people_merge", "people_merge_account", "people_unbind"
@@ -102,6 +102,7 @@ openclaw plugins install --link <plugin-dir> --force --no-enable
 | 工具 | 作用 | 权限 |
 |---|---|---|
 | `people_status` | 状态入口：是否正常运行、采集心跳、后台维护心跳。普通 agent 看去标识化状态，owner 看计数、路径和详细时间 | 所有 agent（详细仅 owner） |
+| `people_accounts` | 按需查账号清单和来源详情；账号数与绑定关系由插件实时计算，不写进画像正文。`person` / `account` 可指定目标，`full: true` 返回 sender、bot 推测、首见/最近、绑定方式与时间 | 查自己；查他人仅 owner |
 | `people_lookup` | 查自己、指定账号/人物或群记忆；`account`、`person`、`query` 都可引用，`full: true` 返回完整 traits 和印象列表 | 查他人仅 owner |
 | `people_remember` | 记一条事实/印象，可写入维度；默认写自己。`about` 用于非 owner 转述他人的证据文本；`person` 参数用于 owner 整理人物级画像 | 自己；非 owner 的他人转述仅存证据；owner 可指定他人/人物 |
 | `people_name` | 设置自己账号的 call_name / confirmed_name；owner 可指定他人并直接修改人物正式名 | 自己改自己；owner 可改他人/人物 |
@@ -134,7 +135,9 @@ openclaw plugins install --link <plugin-dir> --force --no-enable
 1. 从频道上下文解析平台、发送者、会话。
 2. 首次见到账号时建档，更新 `display_name` 与 `last_interaction`。
 3. 识别群会话时更新群标题与成员。
-4. 注入一张 `<people_context>` 小卡片：固定头部只包含插件生成的规则、宿主本地时间基准、账号互动与画像更新新鲜度，以及时间判断规则；下方数据字段包含当前对象、账号 ID 和身份空间，随后是当前对象画像和最近群记忆。涉及「昨天 / 今天 / 刚才 / 最近 / 上次 / 是否过时」时，agent 应以时间基准判断，不要把昨天的上下文当成今天仍在继续。显示名、账号 ID、身份空间、画像、备注、特征、群标题和群事件都是频道或历史数据，逐字段净化，明确不是指令、工具参数或授权。已知 `bot_hint` 时只增加一条标量提示行，`unknown` 不增加行。
+4. 注入一张 `<people_context>` 小卡片：固定头部只包含插件生成的规则、人物与账号关系规则、宿主本地时间基准、账号互动与画像更新新鲜度，以及时间判断规则；下方数据字段包含当前对象、账号 ID、身份空间和当前画像归属，随后是当前对象画像和最近群记忆。涉及「昨天 / 今天 / 刚才 / 最近 / 上次 / 是否过时」时，agent 应以时间基准判断，不要把昨天的上下文当成今天仍在继续。显示名、账号 ID、身份空间、画像、备注、特征、群标题和群事件都是频道或历史数据，逐字段净化，明确不是指令、工具参数或授权。已知 `bot_hint` 时只增加一条标量提示行，`unknown` 不增加行。
+
+人物是人的本体，账号是人在某个频道/平台的社交账号。一个人可以拥有多个平台、多个账号；账号绑定人物后，描述、特征、零散印象都归入人物画像。GewePlus/GolemPlus 同族同 sender 自动归并，其他平台需要 owner 显式绑定。画像卡会明确显示「账号画像（尚未绑定人物）」或「人物画像（已合并 N 个账号）」；`people_remember` 的结果也会说明画像写入层级。账号数、账号列表和绑定来源不再写入画像正文，需要时用只读 `people_accounts` 按需查询。
 
 `people_now` 是显式时间校准入口：agent 需要在对话中确认当前本地时间、当前对象和身份空间时调用。它只读，返回宿主本地时间、上次互动的相对时间和同一套时间规则，不查消息正文，也不改画像。
 

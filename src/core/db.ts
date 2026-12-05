@@ -708,6 +708,13 @@ export class PeopleDatabase {
     }));
   }
 
+  countPersonAccounts(personId: string): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) AS c FROM person_accounts WHERE person_id=?")
+      .get(personId) as Row | undefined;
+    return number(row?.c);
+  }
+
   setConfirmedName(accountId: string, name: string): void {
     const at = nowIso();
     this.db
