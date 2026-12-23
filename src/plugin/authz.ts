@@ -34,6 +34,7 @@ export const WRITE_TOOL_NAMES = new Set([
   "people_merge",
   "people_merge_account",
   "people_unbind",
+  "people_person_flag",
   "people_scan_mark",
 ]);
 

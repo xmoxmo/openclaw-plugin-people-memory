@@ -195,9 +195,9 @@ export class PeopleService {
         });
         deferredEvent = true;
       } else if (input.source === "session_fallback") {
-        this.db.metaSet("capture_session_fallback_count", String(Number(this.db.metaGet("capture_session_fallback_count") ?? 0) + 1));
+        this.db.addCaptureSuccess({ occurredAt: at, source: "session_fallback" });
       } else if (input.source === "standard" || input.source === "explicit") {
-        this.db.metaSet("capture_standard_count", String(Number(this.db.metaGet("capture_standard_count") ?? 0) + 1));
+        this.db.addCaptureSuccess({ occurredAt: at, source: input.source });
       }
       this.db.metaSet("capture_last_at", at);
       let accountId: string | null = null;
@@ -1346,8 +1346,7 @@ export class PeopleService {
     const captureStatus = (): StatusReport["capture"] => ({
       lastAt: this.db.metaGet("capture_last_at"),
       deferredAt: this.db.deferredEvents(1).lastAt,
-      standardCount: Number(this.db.metaGet("capture_standard_count") ?? 0),
-      sessionFallbackCount: Number(this.db.metaGet("capture_session_fallback_count") ?? 0),
+      ...this.db.captureSuccessCounts(7),
       deferredCount: this.db.deferredEvents(1).total,
     });
     const deferredEvents = this.db.deferredEvents(200);
@@ -1359,7 +1358,7 @@ export class PeopleService {
     const persons = this.db.listAllPersons();
 
     for (const person of persons) {
-      if (!linkedPersons.has(person.person_id)) {
+      if (!linkedPersons.has(person.person_id) && !person.expected_unlinked) {
         issues.push({
           level: "warning",
           code: "unlinked_person",
@@ -1641,6 +1640,7 @@ export class PeopleService {
       this.repairMayMutate();
     const backup = shouldBackup ? this.backup(input.backupKeep ?? 14) : null;
     const deferredEventsPruned = this.db.pruneDeferredEvents(7);
+    this.db.pruneCaptureSuccessEvents(7);
 
     const repairActions = this.repair();
     const health = this.health();
@@ -1676,7 +1676,7 @@ export class PeopleService {
         });
       } else if (issue.code === "unlinked_person") {
         const match = /^人物 (\S+)/.exec(issue.message);
-        if (match?.[1]) {
+        if (match?.[1] && !this.db.getPerson(match[1])?.expected_unlinked) {
           actions.push({
             kind: "merge_review",
             target: match[1],
@@ -1750,8 +1750,7 @@ export class PeopleService {
       capture: {
         lastAt: this.db.metaGet("capture_last_at"),
         deferredAt: this.db.deferredEvents(1).lastAt,
-        standardCount: Number(this.db.metaGet("capture_standard_count") ?? 0),
-        sessionFallbackCount: Number(this.db.metaGet("capture_session_fallback_count") ?? 0),
+        ...this.db.captureSuccessCounts(7),
         deferredCount: this.db.deferredEvents(1).total,
       },
       maintenance: {

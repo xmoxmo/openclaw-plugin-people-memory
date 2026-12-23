@@ -15,6 +15,7 @@ import type { PeopleRuntime } from "./runtime.js";
 
 const CAPTURE_INTERVAL_MS = 30_000;
 const DEFERRED_INTERVAL_MS = 5 * 60_000;
+const FALLBACK_WARN_INTERVAL_MS = 30 * 60_000;
 const THROTTLE_MAX_ENTRIES = 500;
 
 /** Bound long-lived throttle state while preserving each active interval. */
@@ -45,6 +46,7 @@ export function registerHooks(
 ): void {
   const lastCapture = new Map<string, number>();
   const lastDeferred = new Map<string, number>();
+  const lastFallbackWarn = new Map<string, number>();
   const logger = runtime.api.logger;
   const toolMatcher = PEOPLE_TOOL_NAMES as unknown as [string, ...string[]];
 
@@ -177,7 +179,11 @@ export function registerHooks(
           return undefined;
         }
 
-        if (identity.source === "session_fallback" && pending?.source !== "session_fallback") {
+        if (
+          identity.source === "session_fallback" &&
+          pending?.source !== "session_fallback" &&
+          takeThrottleSlot(lastFallbackWarn, workspaceKey, now, FALLBACK_WARN_INTERVAL_MS)
+        ) {
           logger.warn("[people] BNCR backend required sessionKey fallback; standard inbound metadata was unavailable");
         }
 

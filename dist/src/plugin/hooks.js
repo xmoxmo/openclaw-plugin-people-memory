@@ -4,6 +4,7 @@ import { PEOPLE_TOOL_NAMES, isPeopleToolName } from "./tool-names.js";
 import { hookChatId, resolveHookIdentity, resolveInboundIdentity, } from "./identity.js";
 const CAPTURE_INTERVAL_MS = 30_000;
 const DEFERRED_INTERVAL_MS = 5 * 60_000;
+const FALLBACK_WARN_INTERVAL_MS = 30 * 60_000;
 const THROTTLE_MAX_ENTRIES = 500;
 /** Bound long-lived throttle state while preserving each active interval. */
 function takeThrottleSlot(store, key, now, intervalMs) {
@@ -27,6 +28,7 @@ function takeThrottleSlot(store, key, now, intervalMs) {
 export function registerHooks(api, runtime, identities = runtime.identities) {
     const lastCapture = new Map();
     const lastDeferred = new Map();
+    const lastFallbackWarn = new Map();
     const logger = runtime.api.logger;
     const toolMatcher = PEOPLE_TOOL_NAMES;
     const observe = (event, context) => {
@@ -104,7 +106,9 @@ export function registerHooks(api, runtime, identities = runtime.identities) {
                 }
                 return undefined;
             }
-            if (identity.source === "session_fallback" && pending?.source !== "session_fallback") {
+            if (identity.source === "session_fallback" &&
+                pending?.source !== "session_fallback" &&
+                takeThrottleSlot(lastFallbackWarn, workspaceKey, now, FALLBACK_WARN_INTERVAL_MS)) {
                 logger.warn("[people] BNCR backend required sessionKey fallback; standard inbound metadata was unavailable");
             }
             const platform = identity.platform;

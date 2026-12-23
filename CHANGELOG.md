@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.6 — 七天采集窗口、回退降噪与预期未绑定标记（2026-12-23）
+
+- 标准与 BNCR hex 回退采集计数改为近 7 天滚动窗口；旧累计计数在打开数据库时丢弃，后台维护每轮清理超期明细。
+- BNCR sessionKey 回退 WARN 按工作区 30 分钟聚合，标准读取优先与 fail-closed 身份契约保持不变。
+- schema 升到 v5：新增 `capture_success_events` 与 `persons.expected_unlinked`，JSON 快照同步包含采集明细表。
+- 新增 owner 工具 `people_person_flag`，把预期不绑定账号的人物标记为 `expected_unlinked=true`，消除 `unlinked_person` 误报；同步 22 工具契约、统一写门禁与 public 沙箱白名单说明。
+- 标准 10 轮复核 136/136 通过，53 个范围文件逐文件指纹稳定。
+
 ## 0.1.5 — 人物账号层提示与按需账号清单（2026-12-05）
 
 - `<people_context>` 明确人物是本体、账号是人的社交账号；画像归属实时显示账号级或人物级，并显示已合并账号数。

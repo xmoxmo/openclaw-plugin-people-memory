@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 5;
 
 export const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS persons (
   name TEXT,
   call_name TEXT,
   notes TEXT,
+  expected_unlinked INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -153,6 +154,13 @@ CREATE TABLE IF NOT EXISTS capture_deferred_events (
   agent_id TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_capture_deferred_events_time ON capture_deferred_events(occurred_at);
+
+CREATE TABLE IF NOT EXISTS capture_success_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  occurred_at TEXT NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('standard', 'explicit', 'session_fallback'))
+);
+CREATE INDEX IF NOT EXISTS idx_capture_success_events_time ON capture_success_events(occurred_at);
 `;
 
 export const DEFAULT_DIMENSIONS: Array<{ key: string; label: string; sort: number }> = [

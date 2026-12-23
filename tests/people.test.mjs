@@ -235,16 +235,16 @@ test("a database from a newer plugin schema is refused before migration", () => 
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   const future = new DatabaseSync(dbPath);
   future.exec("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
-  future.prepare("INSERT INTO meta(key, value) VALUES('schema_version', '4')").run();
+  future.prepare("INSERT INTO meta(key, value) VALUES('schema_version', '6')").run();
   future.close();
   const paths = resolveStorePaths({ workspaceDir: workspace, config: { dataDir: "{workspace}/people" } });
   assert.throws(
     () => new PeopleService({ paths, config: { importLegacy: false } }),
-    /高于插件支持的 v3/,
+    /高于插件支持的 v5/,
   );
 });
 
-test("schema v1 databases migrate to v3 without losing account hints or rows", () => {
+test("schema v1 databases migrate to v5 without losing account hints or rows", () => {
   const workspace = tempWorkspace();
   const dbPath = path.join(workspace, "people", "people.db");
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -264,7 +264,7 @@ test("schema v1 databases migrate to v3 without losing account hints or rows", (
 
   const paths = resolveStorePaths({ workspaceDir: workspace, config: { dataDir: "{workspace}/people" } });
   const service = new PeopleService({ paths, config: { importLegacy: false } });
-  assert.equal(service.status().schemaVersion, 3);
+  assert.equal(service.status().schemaVersion, 5);
   assert.equal(service.status().capture.deferredCount, 0, "legacy cumulative deferred count is discarded");
   assert.equal(service.db.getAccount("telegram:v1-user")?.call_name, null);
   assert.equal(service.db.getAccount("telegram:v1-user")?.bot_hint, "human");
@@ -273,7 +273,7 @@ test("schema v1 databases migrate to v3 without losing account hints or rows", (
   service.close();
 });
 
-test("schema v2 roles migrate to v3 hints while owner stays outside bot inference", () => {
+test("schema v2 roles migrate to v5 hints while owner stays outside bot inference", () => {
   const workspace = tempWorkspace();
   const dbPath = path.join(workspace, "people", "people.db");
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -295,7 +295,7 @@ test("schema v2 roles migrate to v3 hints while owner stays outside bot inferenc
 
   const paths = resolveStorePaths({ workspaceDir: workspace, config: { dataDir: "{workspace}/people" } });
   const service = new PeopleService({ paths, config: { importLegacy: false } });
-  assert.equal(service.status().schemaVersion, 3);
+  assert.equal(service.status().schemaVersion, 5);
   assert.deepEqual(
     (({ bot_hint, bot_hint_source }) => ({ bot_hint, bot_hint_source }))(
       service.db.getAccount("telegram:v2-user"),
@@ -308,6 +308,28 @@ test("schema v2 roles migrate to v3 hints while owner stays outside bot inferenc
     ),
     { bot_hint: "unknown", bot_hint_source: null },
   );
+  service.close();
+});
+
+test("schema v4 databases add the expected unlinked person flag during migration", () => {
+  const workspace = tempWorkspace();
+  const dbPath = path.join(workspace, "people", "people.db");
+  fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  const legacy = new DatabaseSync(dbPath);
+  legacy.exec(SCHEMA_SQL);
+  legacy.exec("DROP TABLE persons");
+  legacy.exec("CREATE TABLE persons (person_id TEXT PRIMARY KEY, name TEXT, call_name TEXT, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)");
+  legacy.prepare("INSERT INTO persons(person_id, name, notes, created_at, updated_at) VALUES('p_old', '旧人物', NULL, ?, ?)").run("2026-01-01T00:00:00+08:00", "2026-01-01T00:00:00+08:00");
+  legacy.prepare("UPDATE meta SET value='4' WHERE key='schema_version'").run();
+  legacy.close();
+
+  const service = open(workspace, { importLegacy: false });
+  assert.equal(service.status().schemaVersion, 5);
+  assert.equal(service.db.getPerson("p_old")?.expected_unlinked, false);
+  assert.ok(service.health().issues.some((issue) => issue.code === "unlinked_person"));
+  service.db.setExpectedUnlinked("p_old", true);
+  assert.equal(service.db.getPerson("p_old")?.expected_unlinked, true);
+  assert.equal(service.health().issues.some((issue) => issue.code === "unlinked_person"), false);
   service.close();
 });
 
@@ -649,6 +671,7 @@ test("backup JSON is serialized from the same snapshot and is owner-only", () =>
   const workspace = tempWorkspace();
   const service = open(workspace);
   service.db.upsertAccount({ platform: "telegram", senderId: "in-snapshot", displayName: "快照内" });
+  service.db.addCaptureSuccess({ occurredAt: new Date().toISOString(), source: "standard" });
   const backupTo = service.db.backupTo.bind(service.db);
   service.db.backupTo = (file) => {
     backupTo(file);
@@ -657,6 +680,7 @@ test("backup JSON is serialized from the same snapshot and is owner-only", () =>
   const report = service.backup(2);
   const json = JSON.parse(fs.readFileSync(report.jsonBackup, "utf8"));
   assert.ok(json.accounts.some((account) => account.account_id === "telegram:in-snapshot"));
+  assert.equal(json.capture_success_events.length, 1);
   assert.equal(
     json.accounts.some((account) => account.account_id === "telegram:after-snapshot"),
     false,
@@ -2782,7 +2806,7 @@ test("profile timestamps are inert when legacy import stores hostile text", () =
 test("host tool-call receipts are exact, one-shot and never come from inbound claims", async () => {
   const store = new IdentityStore();
   const manifest = JSON.parse(fs.readFileSync(path.join(process.cwd(), "openclaw.plugin.json"), "utf8"));
-  assert.equal(PEOPLE_TOOL_NAMES.length, 21);
+  assert.equal(PEOPLE_TOOL_NAMES.length, 22);
   assert.deepEqual(
     [...manifest.contracts.tools].sort(),
     [...PEOPLE_TOOL_NAMES].sort(),
@@ -3504,6 +3528,8 @@ test("status is de-identified and diagnostics stay owner-only", async () => {
   await assert.rejects(() => tool("people_health", {}, false), /诊断信息仅 owner/);
   await assert.rejects(() => tool("people_validate", {}, false), /诊断信息仅 owner/);
   await assert.rejects(() => tool("people_cycle", {}, false), /诊断信息仅 owner/);
+  await assert.rejects(() => tool("people_person_flag", { person: "p_x", expected_unlinked: true }, false), /仅限 owner/);
+  assert.equal(WRITE_TOOL_NAMES.has("people_person_flag"), true, "new write tool joins the unified write gate");
 
   toolCtx = { ...toolCtx };
   for (const name of ["people_status", "people_health", "people_validate"]) {
@@ -3512,6 +3538,15 @@ test("status is de-identified and diagnostics stay owner-only", async () => {
   }
   const ownerCycle = await tool("people_cycle", {}, true);
   assert.match(ownerCycle.content[0].text, /识人维护|后台 service/);
+
+  const flagged = toolCtx;
+  toolCtx = { ...toolCtx, workspaceDir: workspace };
+  const ownerService = open(workspace);
+  ownerService.db.createPerson({ personId: "p_flag", name: "自建人物" });
+  ownerService.close();
+  const flagResult = await tool("people_person_flag", { person: "p_flag", expected_unlinked: true }, true);
+  assert.match(flagResult.content[0].text, /expected_unlinked=true/);
+  toolCtx = flagged;
 
   const other = tempWorkspace();
   await assert.rejects(() => tool("people_status", { workspace: other }, true), /只使用当前会话 agent 的工作区/);
@@ -4670,4 +4705,79 @@ test("maintenance service startup and stop failures are persisted in the workspa
   stopRegistration.stop({ scheduler: healthyScheduler });
   assert.equal(closed, 1, "a stop-state persistence failure cannot strand open services");
   assert.equal(readMaintenanceServiceState(stopRuntime), null);
+});
+
+test("capture success counters use a seven-day rolling window and prune old rows", () => {
+  const workspace = tempWorkspace();
+  const service = open(workspace);
+  const oldAt = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000).toISOString();
+  const freshAt = new Date().toISOString();
+
+  service.db.metaSet("capture_standard_count", "9999");
+  service.db.metaSet("capture_session_fallback_count", "8888");
+  service.db.addCaptureSuccess({ occurredAt: oldAt, source: "standard" });
+  service.db.addCaptureSuccess({ occurredAt: oldAt, source: "session_fallback" });
+  service.db.addCaptureSuccess({ occurredAt: freshAt, source: "standard" });
+  service.db.addCaptureSuccess({ occurredAt: freshAt, source: "explicit" });
+  service.db.addCaptureSuccess({ occurredAt: freshAt, source: "session_fallback" });
+
+  assert.equal(service.db.captureSuccessCounts(30, Date.parse(oldAt) + 1000).standardCount, 3, "old rows existed before cycle");
+  assert.equal(service.db.captureSuccessCounts(30, Date.parse(oldAt) + 1000).sessionFallbackCount, 2);
+  assert.equal(service.status().capture.standardCount, 2, "obsolete cumulative meta is ignored");
+  assert.equal(service.status().capture.sessionFallbackCount, 1);
+  assert.equal(service.health().capture.standardCount, 2);
+
+  const cycle = service.cycle({ backupIntervalHours: 168 });
+  assert.equal(cycle.deferredEventsPruned, 0);
+  assert.equal(service.db.captureSuccessCounts(7).standardCount, 2);
+  assert.equal(service.db.captureSuccessCounts(7).sessionFallbackCount, 1);
+  assert.equal(service.db.captureSuccessCounts(30).standardCount, 2, "cycle prunes success rows older than seven days");
+  assert.equal(service.db.captureSuccessCounts(30).sessionFallbackCount, 1);
+
+  service.close();
+
+  const reopened = open(workspace);
+  assert.equal(reopened.db.metaGet("capture_standard_count"), null, "legacy cumulative meta is discarded on open");
+  assert.equal(reopened.db.metaGet("capture_session_fallback_count"), null);
+  assert.equal(reopened.status().capture.standardCount, 2);
+  reopened.close();
+});
+
+test("BNCR fallback WARN is throttled per workspace", async () => {
+  const entry = (await import("../dist/index.js")).default;
+  const workspace = tempWorkspace();
+  const warnings = [];
+  const hooks = {};
+  const api = {
+    pluginConfig: { dataDir: "{workspace}/people", importLegacy: false },
+    config: { agents: { defaults: { workspace }, entries: {} } },
+    logger: { info: () => {}, warn: (message) => warnings.push(message), debug: () => {} },
+    on: (name, handler) => { hooks[name] = handler; },
+    registerTool: () => {},
+    registerService: () => {},
+    registerCli: () => {},
+    id: "people", name: "People", source: "test", registrationMode: "runtime",
+  };
+  entry.register(api);
+
+  const hex = Buffer.from("Bncr:tgBot:-920:0", "utf8").toString("hex");
+  const sessionKey = "agent:main:bncr:group:" + hex;
+  for (let index = 0; index < 3; index += 1) {
+    await hooks.before_prompt_build(
+      { prompt: "hi" },
+      {
+        workspaceDir: workspace,
+        agentId: "tester",
+        channel: "bncr",
+        senderId: "fallback-user",
+        sessionKey,
+        chatId: sessionKey.split(":").pop(),
+      },
+    );
+  }
+  assert.equal(
+    warnings.filter((message) => message.includes("sessionKey fallback")).length,
+    1,
+    "repeated fallback turns share one warning",
+  );
 });

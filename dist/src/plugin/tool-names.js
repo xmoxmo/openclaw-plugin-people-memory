@@ -21,6 +21,7 @@ export const PEOPLE_TOOL_NAMES = [
     "people_merge",
     "people_merge_account",
     "people_unbind",
+    "people_person_flag",
 ];
 const PEOPLE_TOOL_NAME_SET = new Set(PEOPLE_TOOL_NAMES);
 export function isPeopleToolName(value) {

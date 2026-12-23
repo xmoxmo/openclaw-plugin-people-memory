@@ -21,6 +21,7 @@ export const PEOPLE_TOOL_NAMES = [
   "people_merge",
   "people_merge_account",
   "people_unbind",
+  "people_person_flag",
 ] as const;
 
 export type PeopleToolName = (typeof PEOPLE_TOOL_NAMES)[number];

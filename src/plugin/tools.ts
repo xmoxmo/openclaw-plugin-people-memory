@@ -267,7 +267,7 @@ function formatDetailedStatus(service: PeopleService): string {
     `活跃维度：${status.dimensions.filter((dimension) => dimension.active).map((dimension) => dimension.key).join(", ")}`,
     `最近全量扫描：${status.lastFullScanAt ?? "无记录"}`,
     `旧 JSON 导入：${status.legacyImportedAt ?? "无"}`,
-    `采集心跳：${status.capture.lastAt ?? "无"} · 标准 ${status.capture.standardCount} · hex 回退 ${status.capture.sessionFallbackCount} · 近 7 天挂起 ${status.capture.deferredCount}`,
+    `采集心跳：${status.capture.lastAt ?? "无"} · 近 7 天标准 ${status.capture.standardCount} · 近 7 天 hex 回退 ${status.capture.sessionFallbackCount} · 近 7 天挂起 ${status.capture.deferredCount}`,
     `维护启动：${maintenance.startedAt ?? "无"} · 间隔 ${maintenance.intervalMs ? Math.round(maintenance.intervalMs / 3_600_000) + "h" : "无"}`,
     `最近调度：${maintenance.scheduledAt ?? "无"} · 最近失败：${maintenance.lastError ?? "无"}`,
     `授权链：owner 只认宿主本次工具执行上下文的 senderIsOwner=true，或精确 toolCallId 的一次性 requester.senderIsOwner receipt`,
@@ -279,7 +279,7 @@ function formatDetailedHealth(report: ReturnType<PeopleService["health"]>): stri
     `${report.ok ? "✅" : "❌"} 识人库健康检查`,
     `数据库：${report.dbPath}`,
     `最近备份：${report.lastBackupAt ?? "无"}`,
-    `采集心跳：${report.capture.lastAt ?? "无"} · 标准 ${report.capture.standardCount} · hex 回退 ${report.capture.sessionFallbackCount} · 近 7 天挂起 ${report.capture.deferredCount}`,
+    `采集心跳：${report.capture.lastAt ?? "无"} · 近 7 天标准 ${report.capture.standardCount} · 近 7 天 hex 回退 ${report.capture.sessionFallbackCount} · 近 7 天挂起 ${report.capture.deferredCount}`,
     `计数：${Object.entries(report.counts).map(([key, value]) => `${key}=${value}`).join("  ")}`,
   ];
   const deferred = report.deferredEvents;
@@ -1198,6 +1198,38 @@ export function registerTools(api: OpenClawPluginApi, runtime: PeopleRuntime): v
       const result = service.mergeAccounts(source.account_id, target.account_id);
       return textResult(
         `已归并 ${safeContextValue(source.account_id, 160)} → ${safeContextValue(target.account_id, 160)}：印象 ${result.impressions}、特征 ${result.traits}、群成员 ${result.groupMembers}${result.bindingMoved ? "，并迁移了人物绑定" : ""}。`,
+      );
+    },
+  );
+
+  register(
+    "people_person_flag",
+    "owner 标记某个人物是否为预期不绑定账号（例如 agent 自建人物），避免 health 报 unlinked_person 警告。",
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["person", "expected_unlinked"],
+      properties: {
+        person: { type: "string", description: "person_id 或人物名" },
+        expected_unlinked: { type: "boolean" },
+      },
+    },
+    (args, ctx) => {
+      if (!canManage(ctx)) throw new Error("人物标记仅限 owner。");
+      if (writeToolsEnabled(runtime.config) === false) throw new Error("写入工具已关闭（writeTools=false）。");
+      const service = toolService(runtime, ctx);
+      const ref = stringArg(args, "person")?.trim();
+      if (!ref) throw new Error("person 不能为空。");
+      const expected = boolArg(args, "expected_unlinked");
+      if (expected === undefined) throw new Error("expected_unlinked 必须为布尔值。");
+      const matches = service.db.searchPersons(ref, 5);
+      const exact = matches.filter((person) => person.person_id === ref || person.name === ref || person.call_name === ref);
+      const person = exact.length === 1 ? exact[0] : exact.length === 0 && matches.length === 1 ? matches[0] : undefined;
+      if (!person) throw new Error(`没有找到唯一人物：${safeContextValue(ref, 160)}`);
+      const updated = service.db.setExpectedUnlinked(person.person_id, expected);
+      if (!updated) throw new Error("人物标记失败。");
+      return textResult(
+        `已更新人物 ${safeContextValue(updated.person_id, 80)}（${safeContextValue(updated.call_name || updated.name || "未命名", 80)}）：expected_unlinked=${expected ? "true" : "false"}`,
       );
     },
   );

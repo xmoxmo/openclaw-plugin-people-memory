@@ -111,7 +111,7 @@ src/plugin/              OpenClaw 适配
 
 ## 数据模型
 
-当前为 schema v3。自 v2 起，`accounts` 与 `persons` 都有 `call_name` 列：本人钦定的称呼，优先于 `confirmed_name` 和平台昵称，不被昵称同步覆盖。v3 为 `accounts` 增加 `bot_hint TEXT NOT NULL DEFAULT 'unknown'` 与 `bot_hint_source TEXT`；旧库打开时自动 `ALTER TABLE` 补列，并把旧 `current_role` 的 `bot`、`mixed`、`human`、`user` 映射为对应 hint，`owner` 不参与 bot 推断。账号归并时，`bot` 与 `human` 合并为 `mixed`。
+当前为 schema v5。自 v2 起，`accounts` 与 `persons` 都有 `call_name` 列：本人钦定的称呼，优先于 `confirmed_name` 和平台昵称，不被昵称同步覆盖。v3 为 `accounts` 增加 `bot_hint TEXT NOT NULL DEFAULT 'unknown'` 与 `bot_hint_source TEXT`；v4 增加 7 天滚动采集成功明细表；v5 为 `persons` 增加 `expected_unlinked` 布尔标记。旧库打开时自动补齐结构，并把旧 `current_role` 的 `bot`、`mixed`、`human`、`user` 映射为对应 hint，`owner` 不参与 bot 推断。账号归并时，`bot` 与 `human` 合并为 `mixed`。
 
 | 表 | 主键 | 用途 |
 |---|---|---|
@@ -128,6 +128,8 @@ src/plugin/              OpenClaw 适配
 | `scan_channels` | `(workspace_key, channel_key)` | 扫描进度 |
 | `scan_meta` | `workspace_key` | 全量扫描时间 |
 | `meta` | `key` | schema 版本、迁移标记 |
+| `capture_deferred_events` | 自增 id | 近 7 天身份挂起脱敏诊断 |
+| `capture_success_events` | 自增 id | 近 7 天标准与 hex 回退采集计数 |
 
 `owner_type` 只有 `account` 和 `person`。绑定后，账号级 impressions/traits 会迁移到人物级，账号行只保留身份与时间戳。
 
@@ -150,7 +152,7 @@ src/plugin/              OpenClaw 适配
 1. 频道自述身份空间（层 1 / 层 2）：`channelContext.chat.platform`（或 `provider`），其次扁平 metadata 的 `platform` / `provider` / `surface`。这是频道插件自己发布的完整身份空间，如 `bncr/GolemPlus`。该字段描述会话所属的后端，与发送者无关，因此只读 chat，不读 sender。标准目标与标签冲突时目标优先（后端与 chat 必须来自同一坐标），一致时互为印证。多账号频道才接受带 `/` 的标签；普通频道即使发布标签仍按频道名落位。
 2. 标准入站字段（层 3）：channel、channelId、messageProvider、senderId、conversationId，以及 metadata.to / originatingTo 的归一化投递目标 `Bncr:<后端>:<群>:<用户>`。BNCR 以 metadata 目标的真实 chat ID 为准；其他频道使用 conversationId 和频道名整体。
 3. BNCR hex 回退（层 4）：仅当频道是 BNCR 且上述字段都拿不到后端或 chat 时，才反解 sessionKey 的 hex 会话段。兼容两种实际形态：四段目标 `Bncr:<后端>:<群>:<用户>`，以及两段传输坐标 `<后端>:<chat>`；两段形态只接受 scope 明确为 `group` 或 `direct` 的会话，方向来自 scope。无法判定方向时继续 deferred。这是兼容回退，不用于普通频道，也不能覆盖标准字段已经给出的身份。
-4. 仍无法确定后端时 deferred：不建裸频道账号 / 群行，不按 sender ID 猜最近后端，不注入画像；写入一条脱敏诊断记录。诊断只保留 7 天，按原因聚合展示，包含当时各类宿主字段是否存在的布尔标记和 agent id，不含消息正文或 sender 身份。累计挂起数不再永久保存；状态里的挂起次数直接按最近 7 天记录计算，后台维护每轮清理超期明细。历史累计数字不补录。
+4. 仍无法确定后端时 deferred：不建裸频道账号 / 群行，不按 sender ID 猜最近后端，不注入画像；写入一条脱敏诊断记录。诊断只保留 7 天，按原因聚合展示，包含当时各类宿主字段是否存在的布尔标记和 agent id，不含消息正文或 sender 身份。累计挂起数不再永久保存；状态里的挂起次数直接按最近 7 天记录计算，后台维护每轮清理超期明细。历史累计数字不补录。标准字段与 BNCR hex 回退的成功计数同样只保留 7 天，旧累计 meta 打开数据库时丢弃，后台维护每轮清理超期明细；同类 BNCR 回退 WARN 每工作区 30 分钟聚合一次。
 
 ### 自定义频道接入契约
 
@@ -189,7 +191,7 @@ src/plugin/              OpenClaw 适配
 ## 失败策略
 
 - 钩子异常：捕获、记警告、返回 `undefined`，不影响对话。
-- 身份无法确认：BNCR 写入挂起并累计未识别次数；owner 的完整 status / health 诊断暴露最近采集时间、标准路径与 hex 回退次数，避免静默停写；普通 agent 的状态入口只显示有无心跳。
+- 身份无法确认：BNCR 写入 7 天滚动挂起诊断；owner 的完整 status / health 诊断暴露最近采集时间、近 7 天标准路径与 hex 回退次数，避免静默停写；普通 agent 的状态入口只显示有无心跳。
 - 旧 JSON 导入异常：捕获、记警告，数据库保持可用；不会删除旧文件。
 - 工具异常：向模型返回明确中文错误，不静默成功。
 - 数据库无法打开：命令和 Gateway 直接返回错误，操作员按备份恢复；`validate` / `repair` 只处理能够正常打开的数据库内的一致性问题，不猜内容。人物绑定冲突由插件后台按稳定身份证据内部归一。
@@ -199,7 +201,7 @@ src/plugin/              OpenClaw 适配
 - 新频道：标准归一字段直接可用；需要自定义身份空间时用 platformOverrides。新字段候选只加在 identity.ts 的统一解析入口。
 - 新同族配对：`senderFamilies` 配置里加一对平台标签即可，代码不动。
 - 新维度：直接写 `dimensions` 表，或在 `schema.ts` 的 `DEFAULT_DIMENSIONS` 增加默认项。
-- 新工具：必须在 `tools.ts` 注册、在 `tool-names.ts` 加入同一名称常量，并同步 manifest 的 `contracts.tools`；hook matcher 与 manifest 一致性测试会拦截漏项。
+- 新工具：必须在 `tools.ts` 注册、在 `tool-names.ts` 加入同一名称常量，并同步 manifest 的 `contracts.tools`；hook matcher 与 manifest 一致性测试会拦截漏项。工具契约随实际工具数同步（当前 22 个）。
 - 导出/备份：`people_backup` 同时产出 SQLite 与 JSON 快照。
 
 ## 周期闭环

@@ -49,6 +49,7 @@ export type PersonRecord = {
   name: string | null;
   call_name: string | null;
   notes: string | null;
+  expected_unlinked: boolean;
   created_at: string;
   updated_at: string;
 };

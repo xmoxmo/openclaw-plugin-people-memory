@@ -196,8 +196,10 @@ export class PeopleDatabase {
   private migrate(): void {
     const current = Number(this.metaGet("schema_version") ?? 0);
     this.db.prepare("DELETE FROM meta WHERE key IN ('capture_deferred_at', 'capture_deferred_count')").run();
+    this.db.prepare("DELETE FROM meta WHERE key IN ('capture_standard_count', 'capture_session_fallback_count')").run();
     this.ensureColumn("accounts", "call_name", "TEXT");
     this.ensureColumn("persons", "call_name", "TEXT");
+    this.ensureColumn("persons", "expected_unlinked", "INTEGER NOT NULL DEFAULT 0");
     this.ensureColumn("accounts", "bot_hint", "TEXT NOT NULL DEFAULT 'unknown'");
     this.ensureColumn("accounts", "bot_hint_source", "TEXT");
     if (current > 0 && current < 3) {
@@ -318,6 +320,28 @@ export class PeopleDatabase {
     );
   }
 
+  addCaptureSuccess(input: { occurredAt: string; source: "standard" | "explicit" | "session_fallback" }): void {
+    this.db.prepare(
+      "INSERT INTO capture_success_events (occurred_at, source) VALUES (?, ?)",
+    ).run(input.occurredAt, input.source);
+  }
+
+  captureSuccessCounts(windowDays = 7, nowMs = Date.now()): { standardCount: number; sessionFallbackCount: number } {
+    const days = Number.isFinite(windowDays) ? Math.max(1, Math.min(365, Math.floor(windowDays))) : 7;
+    const cutoff = new Date(nowMs - days * 24 * 60 * 60 * 1000).toISOString();
+    const rows = this.db.prepare(
+      "SELECT source, COUNT(*) AS n FROM capture_success_events WHERE occurred_at >= ? GROUP BY source",
+    ).all(cutoff) as Array<Row>;
+    let standardCount = 0;
+    let sessionFallbackCount = 0;
+    for (const row of rows) {
+      const count = number(row.n);
+      if (row.source === "session_fallback") sessionFallbackCount += count;
+      else if (row.source === "standard" || row.source === "explicit") standardCount += count;
+    }
+    return { standardCount, sessionFallbackCount };
+  }
+
   deferredEvents(limit = 200): {
     total: number;
     lastAt: string | null;
@@ -352,6 +376,13 @@ export class PeopleDatabase {
     const days = Number.isFinite(olderThanDays) ? Math.max(1, Math.min(365, Math.floor(olderThanDays))) : 7;
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
     const result = this.db.prepare("DELETE FROM capture_deferred_events WHERE occurred_at < ?").run(cutoff);
+    return Number(result.changes ?? 0);
+  }
+
+  pruneCaptureSuccessEvents(olderThanDays = 7): number {
+    const days = Number.isFinite(olderThanDays) ? Math.max(1, Math.min(365, Math.floor(olderThanDays))) : 7;
+    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const result = this.db.prepare("DELETE FROM capture_success_events WHERE occurred_at < ?").run(cutoff);
     return Number(result.changes ?? 0);
   }
 
@@ -777,6 +808,7 @@ export class PeopleDatabase {
           name: text(row.name),
           call_name: text(row.call_name),
           notes: text(row.notes),
+          expected_unlinked: number(row.expected_unlinked) === 1,
           created_at: String(row.created_at),
           updated_at: String(row.updated_at),
         }
@@ -792,9 +824,19 @@ export class PeopleDatabase {
       name: text(row.name),
       call_name: text(row.call_name),
       notes: text(row.notes),
+      expected_unlinked: number(row.expected_unlinked) === 1,
       created_at: String(row.created_at),
       updated_at: String(row.updated_at),
     }));
+  }
+
+  setExpectedUnlinked(personId: string, expected: boolean): PersonRecord | null {
+    const at = nowIso();
+    const result = this.db.prepare(
+      "UPDATE persons SET expected_unlinked = ?, updated_at = ? WHERE person_id = ?",
+    ).run(expected ? 1 : 0, at, personId);
+    if (Number(result.changes ?? 0) === 0) return null;
+    return this.getPerson(personId);
   }
 
   mergePersons(
@@ -934,6 +976,7 @@ export class PeopleDatabase {
       name: text(row.name),
       call_name: text(row.call_name),
       notes: text(row.notes),
+      expected_unlinked: number(row.expected_unlinked) === 1,
       created_at: String(row.created_at),
       updated_at: String(row.updated_at),
     }));
@@ -1299,6 +1342,8 @@ export class PeopleDatabase {
       "dimensions",
       "scan_channels",
       "scan_meta",
+      "capture_deferred_events",
+      "capture_success_events",
       "meta",
     ];
     const schemaRow = database.prepare("SELECT value FROM meta WHERE key='schema_version'").get() as Row | undefined;

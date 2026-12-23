@@ -2,7 +2,7 @@
   "id": "people",
   "name": "People Memory",
   "description": "Workspace-scoped people and group memory backed by SQLite.",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "skills": [
     "skills/people-identifier"
   ],
@@ -148,7 +148,8 @@
       "people_dimension",
       "people_merge",
       "people_merge_account",
-      "people_unbind"
+      "people_unbind",
+      "people_person_flag"
     ]
   }
 }

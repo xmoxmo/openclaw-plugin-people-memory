@@ -84,7 +84,7 @@ openclaw plugins install --link <plugin-dir> --force --no-enable
                 "people_status", "people_accounts", "people_lookup", "people_remember", "people_name", "people_note",
                 "people_bot_hint", "people_bind", "people_forget", "people_validate", "people_scan_mark", "people_bootstrap",
                 "people_backup", "people_health", "people_cycle", "people_search", "people_dimension",
-                "people_merge", "people_merge_account", "people_unbind"
+                "people_merge", "people_merge_account", "people_unbind", "people_person_flag"
               ]
             }
           }
@@ -121,6 +121,7 @@ openclaw plugins install --link <plugin-dir> --force --no-enable
 | `people_merge` | 合并重复人物 | owner，需 confirm |
 | `people_merge_account` | 合并同一人物的双份账号，迁移印象、特征、群成员和绑定 | owner，需 confirm |
 | `people_unbind` | 解绑账号并默认复制人物画像回账号 | owner，需 confirm |
+| `people_person_flag` | owner 设置人物 `expected_unlinked` 标记；预期不绑定账号的人物不再报 `unlinked_person` warning | owner |
 
 账号引用可写规范 id（`bncr/GewePlus:wxid_x`），也可写 `bncr:GewePlus:wxid_x`。群引用支持完整 group_id、纯数字 chat_id，以及 `GewePlus:123456789` 这类带平台前缀的写法。owner 权限只认宿主对当前调用给出的标准 owner 字段：工具执行上下文的 `senderIsOwner=true`，或 `before_tool_call` 的 `requester.senderIsOwner=true` 按精确 `toolCallId` 形成的一次性 receipt。两条路径都不跨调用、跨轮缓存。插件不设白名单，不按 sender ID / agent ID / cron 身份推断 owner。后台维护由插件内部调用完成，不通过 agent 工具提权；显式查询不要求当前发送者已有账号行。
 
